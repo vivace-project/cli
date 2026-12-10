@@ -18,6 +18,7 @@ use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
+use Vivace\Cli\Command\ChangelogCommand;
 use Vivace\Cli\Command\ComposerCommand;
 use Vivace\Cli\Command\ConsoleCommand;
 use Vivace\Cli\Command\DemoCommand;
@@ -59,6 +60,8 @@ final class Application extends BaseApplication
             'self-update' => fn (): Command => new SelfUpdateCommand($this->services),
             'selfupdate' => fn (): Command => new SelfUpdateCommand($this->services),
             'update' => fn (): Command => new UpdateCommand($this->services),
+            // a tool of the maintainers of the Vivace repositories, hidden from "list"
+            'release:changelog' => fn (): Command => new ChangelogCommand($this->services),
         ]));
     }
 
