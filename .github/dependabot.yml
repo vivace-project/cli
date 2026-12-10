@@ -1,0 +1,24 @@
+# The workflow actions are pinned to commit SHAs, and the PHAR is built from composer.lock
+# and from tools/box/composer.lock: Dependabot keeps all three current.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # a new release waits a week, so that a compromised one is found before it is taken
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(ci)
+
+  - package-ecosystem: composer
+    directories:
+      - /
+      - /tools/box
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)

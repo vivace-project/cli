@@ -1,0 +1,12 @@
+{
+    "$schema": "tools/box/vendor/humbug/box/res/schema.json",
+    "output": "build/vivace.phar",
+    "files": [
+        "LICENSE"
+    ],
+    "force-autodiscovery": true,
+    "compactors": [
+        "KevinGH\\Box\\Compactor\\Php",
+        "KevinGH\\Box\\Compactor\\Json"
+    ]
+}

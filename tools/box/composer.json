@@ -1,0 +1,9 @@
+{
+    "description": "Box, which builds vivace.phar, in a project of its own: its dependencies stay out of the CLI's",
+    "require": {
+        "humbug/box": "4.7.1"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

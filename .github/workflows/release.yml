@@ -1,0 +1,70 @@
+# A release is a tag: pushing v1.2.0 builds vivace.phar with that version from
+# composer.lock, tests it, attests its build provenance (gh attestation verify
+# vivace.phar --repo vivace-project/cli) and publishes it with its SHA-256 as the
+# GitHub release v1.2.0, which "vivace self-update" takes. Packagist picks the tag up
+# for "composer global require" through its GitHub hook.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+# one run per tag, never cancelled: a release is published completely or not at all
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish vivace.phar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the release and its files
+      id-token: write # the signature of the attestation
+      attestations: write # the storage of the attestation
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # the lowest PHP the PHAR runs on: Box, the tests and the PHAR run there
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+
+      - name: Run the tests
+        run: vendor/bin/phpunit --colors=never
+
+      - name: Build the PHAR
+        env:
+          VIVACE_VERSION: ${{ github.ref_name }}
+        run: php bin/build
+
+      - name: Test the PHAR
+        env:
+          VIVACE_PHAR: build/vivace.phar
+          VIVACE_VERSION: ${{ github.ref_name }}
+        run: vendor/bin/phpunit --group phar --colors=never
+
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: build/vivace.phar
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" build/vivace.phar build/vivace.phar.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes

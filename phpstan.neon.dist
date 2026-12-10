@@ -1,0 +1,9 @@
+# The whole package against PHP 8.2, the lowest version composer.json allows and the one the PHAR runs on.
+parameters:
+    level: max
+    phpVersion: 80200
+    paths:
+        - src
+        - tests
+        - bin/vivace
+        - bin/build

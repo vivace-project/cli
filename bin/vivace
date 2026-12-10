@@ -1,0 +1,39 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the Vivace project.
+ *
+ * For the full copyright and license information, please view
+ * the LICENSE file that was distributed with this source code.
+ */
+
+use Composer\InstalledVersions;
+use Vivace\Cli\Application;
+use Vivace\Cli\Services;
+
+if (\PHP_VERSION_ID < 80200) {
+    fwrite(\STDERR, 'The Vivace CLI needs PHP 8.2 or newer, this is PHP '.\PHP_VERSION.".\n");
+    exit(1);
+}
+
+// Composer's proxy in vendor/bin names the autoloader of a global installation; in the PHAR and in a checkout of
+// this package, it is the package's own.
+require $GLOBALS['_composer_autoload_path'] ?? __DIR__.'/../vendor/autoload.php';
+
+// Box puts the tag of the release here when it builds the PHAR; otherwise Composer knows the installed version.
+$version = '@package_version@';
+if (str_starts_with($version, '@')) {
+    $version = InstalledVersions::getPrettyVersion('vivace-project/cli') ?? 'dev';
+    // a checkout of this package without a tag: Composer makes up 1.0.0+no-version-set
+    if (str_contains($version, 'no-version-set')) {
+        $version = 'dev';
+    }
+}
+
+/** @var list<string> $argv */
+$argv = $_SERVER['argv'] ?? [];
+$application = new Application(Services::create($version));
+exit($application->run(Application::input($argv)));

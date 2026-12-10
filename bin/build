@@ -1,0 +1,79 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the Vivace project.
+ *
+ * For the full copyright and license information, please view
+ * the LICENSE file that was distributed with this source code.
+ */
+
+/*
+ * Builds build/vivace.phar and build/vivace.phar.sha256 with Box, which lives in tools/box with its own
+ * dependencies and lock file. The version in the PHAR is VIVACE_VERSION (the release workflow sets the tag), else
+ * the git tag of HEAD, else "dev". The dependencies in the PHAR are those of composer.lock, resolved for PHP 8.2
+ * (config.platform), the lowest version the PHAR runs on.
+ *
+ *   composer build
+ *   VIVACE_VERSION=v1.2.0 bin/build
+ */
+
+$root = dirname(__DIR__);
+$box = $root.'/tools/box/vendor/bin/box';
+
+/**
+ * @param list<string> $command
+ */
+function run(array $command): void
+{
+    passthru(implode(' ', array_map('escapeshellarg', $command)), $exitCode);
+    if (0 !== $exitCode) {
+        fwrite(\STDERR, 'Failed: '.implode(' ', $command)."\n");
+        exit($exitCode);
+    }
+}
+
+function version(string $root): string
+{
+    $version = getenv('VIVACE_VERSION');
+    if (is_string($version) && '' !== $version) {
+        return $version;
+    }
+
+    $tag = trim((string) shell_exec('git -C '.escapeshellarg($root).' describe --tags --exact-match 2>/dev/null'));
+    if ('' !== $tag) {
+        return $tag;
+    }
+    $commit = trim((string) shell_exec('git -C '.escapeshellarg($root).' rev-parse --short HEAD 2>/dev/null'));
+
+    return '' !== $commit ? 'dev-'.$commit : 'dev';
+}
+
+if (!is_file($box)) {
+    run(['composer', 'install', '--working-dir='.$root.'/tools/box', '--no-interaction', '--no-progress']);
+}
+if (!is_dir($root.'/vendor')) {
+    run(['composer', 'install', '--working-dir='.$root, '--no-interaction', '--no-progress']);
+}
+
+$version = version($root);
+$config = json_decode((string) file_get_contents($root.'/box.json.dist'), true, 512, \JSON_THROW_ON_ERROR);
+if (!is_array($config)) {
+    fwrite(\STDERR, "box.json.dist is not a JSON object.\n");
+    exit(1);
+}
+// the configuration of this build next to the PHAR: the paths stay relative to the root of the package
+unset($config['$schema']);
+$config['base-path'] = $root;
+$config['replacements'] = ['package_version' => $version];
+
+@mkdir($root.'/build', 0o777, true);
+file_put_contents($root.'/build/box.json', json_encode($config, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR)."\n");
+
+run([\PHP_BINARY, $box, 'compile', '--config='.$root.'/build/box.json', '--no-interaction']);
+
+$phar = $root.'/build/vivace.phar';
+file_put_contents($phar.'.sha256', hash_file('sha256', $phar).'  vivace.phar'."\n");
+echo 'Built build/vivace.phar ('.$version.'), SHA-256 in build/vivace.phar.sha256'."\n";

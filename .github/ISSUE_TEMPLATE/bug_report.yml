@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not report security problems here, see the [security policy](https://github.com/vivace-project/cli/security/policy).
+  - type: input
+    id: version
+    attributes:
+      label: Version of the CLI (vivace --version)
+      placeholder: 'Vivace CLI v1.2.0'
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: PHP version, operating system and how you installed it (PHAR or composer global)
+      placeholder: 'PHP 8.4.2, macOS 15, PHAR'
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what happened instead (with the output).
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Minimal steps; for link, doctor and update, the relevant part of composer.json helps.
+    validations:
+      required: true

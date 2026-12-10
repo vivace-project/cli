@@ -1,0 +1,12 @@
+/vendor/
+/tools/box/vendor/
+/.phpunit.cache/
+/.php-cs-fixer.cache
+
+# The PHAR and the configuration of its build (bin/build).
+/build/
+
+# Local overrides of the .dist configurations.
+/.php-cs-fixer.php
+/phpstan.neon
+/phpunit.xml

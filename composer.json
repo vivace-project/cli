@@ -1,0 +1,83 @@
+{
+    "name": "vivace-project/cli",
+    "description": "The command line tool of Vivace: links local checkouts, runs Composer and the console, checks, updates, migrates and creates projects",
+    "license": "MIT",
+    "type": "project",
+    "keywords": [
+        "cli",
+        "composer",
+        "symfony",
+        "vivace"
+    ],
+    "authors": [
+        {
+            "name": "Vivace contributors",
+            "homepage": "https://github.com/vivace-project/cli/graphs/contributors"
+        }
+    ],
+    "homepage": "https://vivace-project.org/",
+    "support": {
+        "issues": "https://github.com/vivace-project/cli/issues",
+        "source": "https://github.com/vivace-project/cli",
+        "security": "https://github.com/vivace-project/cli/security/policy"
+    },
+    "require": {
+        "php": "^8.2",
+        "composer-runtime-api": "^2.2",
+        "composer/semver": "^3.4",
+        "symfony/console": "^7.4 || ^8.0",
+        "symfony/filesystem": "^7.4 || ^8.0",
+        "symfony/process": "^7.4 || ^8.0",
+        "vivace-project/migrator": "^1.1"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^11.5 || ^12.0"
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "autoload": {
+        "psr-4": {
+            "Vivace\\Cli\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Vivace\\Cli\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/vivace"
+    ],
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "1.x-dev"
+        }
+    },
+    "scripts": {
+        "build": "@php bin/build",
+        "phpcsf": "php-cs-fixer fix --diff",
+        "test:all": [
+            "@test:phpcsf",
+            "@test:phpstan",
+            "@test:phpunit"
+        ],
+        "test:phpcsf": "php-cs-fixer fix --dry-run --diff",
+        "test:phpstan": "vendor/bin/phpstan analyse",
+        "test:phpunit": "vendor/bin/phpunit --colors=always"
+    },
+    "scripts-descriptions": {
+        "build": "Build build/vivace.phar with Box (tools/box)",
+        "phpcsf": "Run PHP-CS-Fixer fix (installed globally or as PHAR)",
+        "test:all": "Run all code analysis and tests",
+        "test:phpcsf": "Run PHP-CS-Fixer test (installed globally or as PHAR)",
+        "test:phpstan": "Run PHPStan (level max, against PHP 8.2)",
+        "test:phpunit": "Run PHPUnit"
+    }
+}
