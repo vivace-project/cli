@@ -16,7 +16,11 @@ options:
 * ``--dry-run`` prints the report and writes nothing;
 * ``--report`` also saves the report as Markdown;
 * ``--target`` names the root directory of the application, the current
-  directory by default.
+  directory by default;
+* ``--force`` applies the rules also to a project whose ``composer.json``
+  requires neither the Sonata packages that Vivace continues nor their Vivace
+  successors. Without it, such a project, a library or a tool for example, is
+  left alone: its own code may name Sonata on purpose.
 
 The working tree must have no uncommitted changes, so that ``git diff`` shows
 the result; ``migrate`` never commits, and a second run changes nothing.
