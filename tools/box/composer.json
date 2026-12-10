@@ -4,6 +4,9 @@
         "humbug/box": "4.7.1"
     },
     "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
         "sort-packages": true
     }
 }
