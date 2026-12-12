@@ -20,24 +20,54 @@ use Vivace\Migrator\Git\Git;
  * "[AdminBundle] Keep the filters after a batch action", and each package has a CHANGELOG.md of its own; a commit
  * without a package changes the repository as a whole and is left out. A repository of one package has one
  * CHANGELOG.md, and every commit counts. Either way, a package is left out of a commit that changes none of the files
- * the package ships for its users there: its tests, its documentation, its Markdown files and every file .gitattributes
- * keeps out of the Composer package.
+ * the package ships for its users there: its tests, its Markdown files and every file .gitattributes keeps out of the
+ * Composer package. A commit that changes only the documentation of a package (doc/) is an entry of the category
+ * Documentation.
  *
- * The text of an entry is the subject, its category the first word of it. A trailer "Changelog:" overrides that, once
- * per entry ("Changelog: Security", "Changelog: Added: Text of the entry", "Changelog: none"), and so do the entries
- * given by the commit or by its Patch-ID trailer, for commits whose messages cannot change any more. Entries given
- * that way count even when the commit changes only documentation.
+ * The text of an entry is the subject, its category the first word of it, Fixed by default. A trailer "Changelog:"
+ * overrides that, once per entry ("Changelog: Security", "Changelog: Added: Text of the entry", "Changelog: none"),
+ * and so do the entries given by the commit or by its Patch-ID trailer, for commits whose messages cannot change any
+ * more. Entries given that way count even when the commit changes only documentation.
+ *
+ * A squash commit of a pull request on GitHub, "Title (#12)" with the commits of the pull request as "* Subject" in
+ * its body, each followed by the body of that commit, gives an entry per commit of the pull request. Every entry of a
+ * pull request links to it next to the commit.
+ *
+ * The changelog itself decides in the end: its sections are a proposal to edit by hand. A section remembers the commit
+ * it was written up to in a mark, and a later run only adds the entries of the commits after it, so what was changed
+ * by hand stays.
+ *
+ * @phpstan-type Entry array{category: string, text: string, commit: string, links: string, guessed: bool}
  */
 final class Changelog
 {
-    public const CATEGORIES = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'];
+    public const CATEGORIES = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security', 'Documentation'];
 
+    /**
+     * The start of the mark of the commit a section was written up to: a Markdown comment, which GitHub does not show.
+     */
+    public const MARK = '<!-- release:changelog ';
+
+    /**
+     * What a section says without entries, which its first entries replace.
+     */
+    public const PLACEHOLDERS = ['No changes.', 'No changes in this package; the packages of Vivace Core are released together.'];
+
+    /**
+     * The category of a subject by its first word; every other word gives Fixed, a guess the run reports.
+     */
     private const CATEGORY_OF_FIRST_WORD = [
-        'add' => 'Added', 'allow' => 'Added', 'support' => 'Added', 'introduce' => 'Added',
+        'add' => 'Added', 'allow' => 'Added', 'support' => 'Added', 'introduce' => 'Added', 'implement' => 'Added',
         'deprecate' => 'Deprecated',
         'remove' => 'Removed', 'drop' => 'Removed',
         'require' => 'Changed', 'raise' => 'Changed', 'bump' => 'Changed',
+        'fix' => 'Fixed',
     ];
+
+    /**
+     * The packages a subject of the monorepo names, "[AdminBundle][BlockBundle] Text".
+     */
+    private const PACKAGES = '/^((?:\[[A-Za-z]+\])+)\s+(.+)$/';
 
     public function __construct(private readonly Git $git)
     {
@@ -77,11 +107,13 @@ final class Changelog
     }
 
     /**
-     * The entries of the commits between two refs, by the directory of their package.
+     * The entries of the commits between two refs, by the directory of their package, in the order of the commits.
+     * Each has its text without the links, its commit, the links to its pull request and its commit, and whether its
+     * category is only the default for a subject without a known first word.
      *
      * @param array<string, list<array{category: string, text: string}>> $overrides the entries by commit or Patch-ID
      *
-     * @return array<string, array<string, list<string>>> directory => category => entries with their commit links
+     * @return array<string, list<Entry>> directory => entries
      */
     public function entries(string $from, string $to, string $repositoryUrl, array $overrides = []): array
     {
@@ -92,32 +124,51 @@ final class Changelog
         $log = $this->git->runRaw('log', '--reverse', '--no-merges', '--format=%H%x00%B%x1e', $from.'..'.$to);
         foreach (array_filter(explode("\x1e", $log), static fn (string $record): bool => '' !== trim($record)) as $record) {
             [$commit, $message] = explode("\0", ltrim($record), 2) + [1 => ''];
-            $subject = trim(strtok($message, "\n") ?: '');
-            $components = [''];
-            if ($monorepo) {
-                if (1 !== preg_match('/^((?:\[[A-Za-z]+\])+)\s+(.+)$/', $subject, $match)) {
-                    continue;
-                }
-                $components = explode('][', trim($match[1], '[]'));
-                $subject = $match[2];
-            }
+            [$title, $pullRequest] = self::pullRequest(trim(strtok($message, "\n") ?: ''));
+            // entries given for the commit stand for all of it, also for a squash commit
+            $parts = isset($overrides[$commit]) ? [[$title, $message, $pullRequest]] : self::parts($title, $pullRequest, $message);
+            $prefix = $monorepo && 1 === preg_match(self::PACKAGES, $title, $match) ? $match[1] : null;
+            $files = null;
 
-            [$lines, $explicit] = $this->lines($commit, $message, $subject, $overrides);
-            if ([] === $lines) {
-                continue;
-            }
-            $files = array_values(array_filter(explode("\n", $this->git->run('diff-tree', '--no-commit-id', '--name-only', '-r', $commit))));
-            foreach ($components as $component) {
-                if (!isset($packages[$component])) {
-                    throw new \RuntimeException(\sprintf('%s names "%s", which is no package of packages/.', substr($commit, 0, 7), $component));
+            foreach ($parts as [$subject, $text, $number]) {
+                $components = [''];
+                if ($monorepo) {
+                    // a commit of a squash commit without packages of its own has those of the squash commit
+                    if (1 !== preg_match(self::PACKAGES, $subject, $match) && (null === $prefix || 1 !== preg_match(self::PACKAGES, $prefix.' '.$subject, $match))) {
+                        continue;
+                    }
+                    $components = explode('][', trim($match[1], '[]'));
+                    $subject = $match[2];
                 }
-                $directory = $packages[$component]['directory'];
-                // entries given on purpose count also for a commit of documentation, the files decide for the others
-                if (!$explicit && !$this->shipsChanges($directory, $files)) {
+
+                [$lines, $explicit, $guessed] = $this->lines($commit, $text, $subject, $overrides);
+                if ([] === $lines) {
                     continue;
                 }
-                foreach ($lines as [$category, $text]) {
-                    $entries[$directory][$category][] = \sprintf('%s ([%s](%s/commit/%s))', rtrim($text, '.'), substr($commit, 0, 7), $repositoryUrl, $commit);
+                $files ??= array_values(array_filter(explode("\n", $this->git->run('diff-tree', '--no-commit-id', '--name-only', '-r', $commit))));
+                $links = (null === $number ? '' : \sprintf('[#%d](%s/pull/%d), ', $number, $repositoryUrl, $number))
+                    .\sprintf('[%s](%s/commit/%s)', substr($commit, 0, 7), $repositoryUrl, $commit);
+                foreach ($components as $component) {
+                    if (!isset($packages[$component])) {
+                        throw new \RuntimeException(\sprintf('%s names "%s", which is no package of packages/.', substr($commit, 0, 7), $component));
+                    }
+                    $directory = $packages[$component]['directory'];
+                    // entries given on purpose count also for a commit of documentation; for the others the files
+                    // decide, and a commit that changes only the documentation of the package is one of Documentation
+                    $changes = $explicit ? null : $this->changes($directory, $files);
+                    if (!$explicit && null === $changes) {
+                        continue;
+                    }
+                    $documentation = 'documentation' === $changes;
+                    foreach ($lines as [$category, $line]) {
+                        $entries[$directory][] = [
+                            'category' => $documentation ? 'Documentation' : $category,
+                            'text' => rtrim($line, '.'),
+                            'commit' => $commit,
+                            'links' => $links,
+                            'guessed' => $guessed && !$documentation,
+                        ];
+                    }
                 }
             }
         }
@@ -126,35 +177,102 @@ final class Changelog
     }
 
     /**
-     * The section of a version, with its entries in the order of the categories. Without a date: the tag, the release
-     * on GitHub and Packagist have it, and a copy here would need a run on the day of the release.
+     * The section of a version, with its entries in the order of the categories, and the mark of the commit it was
+     * written up to. Without a date: the tag, the release on GitHub and Packagist have it, and a copy here would need a
+     * run on the day of the release.
      *
-     * @param array<string, list<string>> $entries category => entries
+     * @param list<Entry> $entries
      */
-    public function section(string $version, array $entries, string $empty): string
+    public function section(string $version, array $entries, string $empty, string $commit): string
     {
-        $section = "## $version\n\n";
+        $lines = ["## $version", ''];
         if ([] === $entries) {
-            return $section.$empty."\n";
+            $lines[] = $empty;
         }
-        foreach (self::CATEGORIES as $category) {
-            if ([] !== ($entries[$category] ?? [])) {
-                $section .= "### $category\n\n".implode('', array_map(static fn (string $line): string => "- $line\n", $entries[$category]))."\n";
-            }
+        foreach (self::byCategory($entries) as $category => $items) {
+            $lines = [...$lines, '', "### $category", '', ...$items];
         }
 
-        return rtrim($section)."\n";
+        return self::finish($lines, $commit);
     }
 
     /**
-     * The changelog with the section of the version: in place of an earlier section of the same version, so a second
-     * run before the release writes the same file again, else above the sections of the older versions.
+     * The section of a version as it stands in a changelog, or null.
+     */
+    public function existing(string $content, string $version): ?string
+    {
+        return 1 === preg_match(self::pattern($version), $content, $match) ? $match[0] : null;
+    }
+
+    /**
+     * The commit a section was written up to, from its mark, or null for a section written by hand.
+     */
+    public function marker(string $section): ?string
+    {
+        return 1 === preg_match('/^'.preg_quote(self::MARK, '/').'([0-9a-f]{7,40}) -->$/m', $section, $match) ? $match[1] : null;
+    }
+
+    /**
+     * Whether a section still says that there are no changes: without entries and without a text of its own.
+     */
+    public function saysNoChanges(string $section): bool
+    {
+        return [] !== array_intersect(array_map('trim', explode("\n", $section)), self::PLACEHOLDERS);
+    }
+
+    /**
+     * A section with the entries of the commits since its mark, after the entries of their category, and the mark of
+     * the new commit. What was changed by hand stays: rewritten, moved and removed entries, and lines of its own.
+     *
+     * @param list<Entry> $entries
+     */
+    public function extend(string $section, array $entries, string $commit): string
+    {
+        $lines = array_values(array_filter(explode("\n", rtrim($section)), static fn (string $line): bool => !str_starts_with($line, self::MARK)));
+        if ([] === $entries) {
+            return self::finish($lines, $commit);
+        }
+
+        // a section that said there was nothing to tell gets its first entries
+        if ([] === preg_grep('/^### /', $lines)) {
+            $lines = array_values(array_filter($lines, static fn (string $line): bool => !\in_array(trim($line), self::PLACEHOLDERS, true)));
+        }
+        foreach (self::byCategory($entries) as $category => $items) {
+            $heading = array_search("### $category", $lines, true);
+            if (false !== $heading) {
+                // after the last line of the category
+                $end = $heading + 1;
+                for ($i = $heading + 1, $count = \count($lines); $i < $count && !str_starts_with($lines[$i], '### '); ++$i) {
+                    if ('' !== trim($lines[$i])) {
+                        $end = $i + 1;
+                    }
+                }
+                array_splice($lines, $end, 0, $items);
+
+                continue;
+            }
+            // a category of its own, before the first one that follows it in the order of the categories
+            $at = \count($lines);
+            foreach (\array_slice(self::CATEGORIES, (int) array_search($category, self::CATEGORIES, true) + 1) as $later) {
+                if (false !== ($position = array_search("### $later", $lines, true))) {
+                    $at = $position;
+
+                    break;
+                }
+            }
+            array_splice($lines, $at, 0, ['', "### $category", '', ...$items, '']);
+        }
+
+        return self::finish($lines, $commit);
+    }
+
+    /**
+     * The changelog with the section of the version: in place of the section of the same version, else above the
+     * sections of the older versions.
      */
     public function merge(string $content, string $version, string $section): string
     {
-        // also a section with a date after the version, as an earlier version of this command wrote it
-        $pattern = '/^## '.preg_quote($version, '/').'(?: - [^\n]*)?\n.*?(?=^## |\z)/ms';
-        if (1 === preg_match($pattern, $content, $match, \PREG_OFFSET_CAPTURE)) {
+        if (1 === preg_match(self::pattern($version), $content, $match, \PREG_OFFSET_CAPTURE)) {
             $content = substr($content, 0, $match[0][1]).$section."\n".substr($content, $match[0][1] + \strlen($match[0][0]));
         } elseif (1 === preg_match('/^## /m', $content, $match, \PREG_OFFSET_CAPTURE)) {
             $content = substr($content, 0, $match[0][1]).$section."\n".substr($content, $match[0][1]);
@@ -166,19 +284,20 @@ final class Changelog
     }
 
     /**
-     * The category and the text of each entry of a commit, none for a commit left out, and whether they were given
-     * on purpose, by the entries or a trailer, rather than taken from the subject.
+     * The category and the text of each entry of a commit, or of one commit of a squash commit, none for one left out;
+     * whether they were given on purpose, by the entries or a trailer, rather than taken from the subject; and whether
+     * the category taken from the subject is only the default, for a first word without a category.
      *
      * @param array<string, list<array{category: string, text: string}>> $overrides
      *
-     * @return array{list<array{string, string}>, bool}
+     * @return array{list<array{string, string}>, bool, bool}
      */
     private function lines(string $commit, string $message, string $subject, array $overrides): array
     {
         $patch = 1 === preg_match('/^Patch-ID:\s*(\S+)\s*$/m', $message, $match) ? $match[1] : null;
         $override = $overrides[$commit] ?? (null !== $patch ? ($overrides[$patch] ?? null) : null);
         if (null !== $override) {
-            return [array_map(static fn (array $entry): array => [$entry['category'], $entry['text']], $override), true];
+            return [array_map(static fn (array $entry): array => [$entry['category'], $entry['text']], $override), true, false];
         }
 
         if (preg_match_all('/^Changelog:\s*(.+?)\s*$/m', $message, $trailers) > 0) {
@@ -194,36 +313,45 @@ final class Changelog
                 $lines[] = [$parts[0], $parts[1] ?? $subject];
             }
 
-            return [$lines, true];
+            return [$lines, true, false];
         }
 
-        $word = strtolower(strtok($subject, ' ') ?: '');
+        $category = self::CATEGORY_OF_FIRST_WORD[strtolower(strtok($subject, ' ') ?: '')] ?? null;
 
-        return [[[self::CATEGORY_OF_FIRST_WORD[$word] ?? 'Fixed', $subject]], false];
+        return [[[$category ?? 'Fixed', $subject]], false, null === $category];
     }
 
     /**
-     * Whether a commit changes a file of the package that ships to its users.
+     * What a commit changes in a package: "code" for a file the package ships to its users, "documentation" for its
+     * doc/ alone, null for nothing of either (its tests, its tooling, its Markdown files at the root).
      *
      * @param list<string> $files the files of the commit, relative to the root
+     *
+     * @return 'code'|'documentation'|null
      */
-    private function shipsChanges(string $directory, array $files): bool
+    private function changes(string $directory, array $files): ?string
     {
         $prefix = '' === $directory ? '' : $directory.'/';
+        $documentation = false;
         $candidates = [];
         foreach ($files as $file) {
             if ('' !== $prefix && !str_starts_with($file, $prefix)) {
                 continue;
             }
             $relative = substr($file, \strlen($prefix));
-            // documentation and the Markdown files at the root (README, CHANGELOG, UPGRADE ...) tell, they do not change
-            if (str_starts_with($relative, 'doc/') || 1 === preg_match('#^[^/]+\.md$#', $relative)) {
+            if (str_starts_with($relative, 'doc/')) {
+                $documentation = true;
+
+                continue;
+            }
+            // the Markdown files at the root (README, CHANGELOG, UPGRADE ...) tell, they do not change
+            if (1 === preg_match('#^[^/]+\.md$#', $relative)) {
                 continue;
             }
             $candidates[] = $file;
         }
         if ([] === $candidates) {
-            return false;
+            return $documentation ? 'documentation' : null;
         }
 
         // tests, tooling and the other files .gitattributes keeps out of the Composer package: "/tests export-ignore"
@@ -251,11 +379,96 @@ final class Changelog
                 }
             }
             if ($shipped) {
-                return true;
+                return 'code';
             }
         }
 
-        return false;
+        return $documentation ? 'documentation' : null;
+    }
+
+    /**
+     * A subject without the number of its pull request, which GitHub adds to the subject of a squash commit,
+     * "Keep the filters (#12)", and that number, or null.
+     *
+     * @return array{string, ?int}
+     */
+    private static function pullRequest(string $subject): array
+    {
+        return 1 === preg_match('/^(.+?)\s*\(#(\d+)\)$/', $subject, $match) ? [$match[1], (int) $match[2]] : [$subject, null];
+    }
+
+    /**
+     * The commits in the message of a commit, each with its subject, its message and the number of its pull request.
+     * A squash commit of a pull request on GitHub lists them in its body, each as a line "* Subject" in a paragraph
+     * of its own, followed by the body of that commit; every other commit is one.
+     *
+     * @return list<array{string, string, ?int}>
+     */
+    private static function parts(string $title, ?int $pullRequest, string $message): array
+    {
+        $lines = explode("\n", str_replace("\r\n", "\n", $message));
+        array_shift($lines);
+        while ([] !== $lines && '' === trim($lines[0])) {
+            array_shift($lines);
+        }
+        // "* Subject" with a blank line or nothing before and after it: a list in the body of a commit is no commit
+        $starts = array_values(array_filter(array_keys($lines), static fn (int $i): bool => str_starts_with($lines[$i], '* ')
+            && '' === trim($lines[$i - 1] ?? '')
+            && '' === trim($lines[$i + 1] ?? '')));
+        if (null === $pullRequest || 0 !== ($starts[0] ?? null)) {
+            return [[$title, $message, $pullRequest]];
+        }
+
+        $parts = [];
+        foreach ($starts as $n => $start) {
+            [$subject, $number] = self::pullRequest(trim(substr($lines[$start], 2)));
+            $body = \array_slice($lines, $start + 1, ($starts[$n + 1] ?? \count($lines)) - $start - 1);
+            $parts[] = [$subject, $subject."\n".implode("\n", $body), $number ?? $pullRequest];
+        }
+
+        return $parts;
+    }
+
+    /**
+     * The lines of the entries by category, in the order of the categories.
+     *
+     * @param list<Entry> $entries
+     *
+     * @return array<string, non-empty-list<string>>
+     */
+    private static function byCategory(array $entries): array
+    {
+        $lines = [];
+        foreach (self::CATEGORIES as $category) {
+            foreach ($entries as $entry) {
+                if ($category === $entry['category']) {
+                    $lines[$category][] = \sprintf('- %s (%s)', $entry['text'], $entry['links']);
+                }
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The section of a version up to the next one; also one with a date after the version, as an earlier version of
+     * this command wrote it.
+     */
+    private static function pattern(string $version): string
+    {
+        return '/^## '.preg_quote($version, '/').'(?: - [^\n]*)?\n.*?(?=^## |\z)/ms';
+    }
+
+    /**
+     * The lines of a section with one blank line between its parts, and its mark.
+     *
+     * @param list<string> $lines
+     */
+    private static function finish(array $lines, string $commit): string
+    {
+        $text = (string) preg_replace("/\n{3,}/", "\n\n", trim(implode("\n", $lines)));
+
+        return $text."\n\n".self::MARK.$commit." -->\n";
     }
 
     /**
