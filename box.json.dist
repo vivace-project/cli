@@ -4,6 +4,14 @@
     "files": [
         "LICENSE"
     ],
+    "finder-bin": [
+        {
+            "in": [
+                "templates"
+            ],
+            "ignoreDotFiles": false
+        }
+    ],
     "force-autodiscovery": true,
     "compactors": [
         "KevinGH\\Box\\Compactor\\Php",

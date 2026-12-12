@@ -1,6 +1,6 @@
 # Files excluded from the Composer package (composer global require): development
-# tooling, tests and the repository files. bin/vivace, src/, README.md and LICENSE
-# ship with it.
+# tooling, tests and the repository files. bin/vivace, src/, templates/, README.md
+# and LICENSE ship with it.
 
 /.* export-ignore
 /bin/build export-ignore

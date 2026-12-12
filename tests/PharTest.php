@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\Process;
+use Vivace\Cli\Bundle\BundleInitializer;
+use Vivace\Cli\Bundle\BundleSpec;
 use Vivace\Cli\Project\Json;
 
 /**
@@ -75,6 +77,38 @@ final class PharTest extends TestCase
         Json::write($this->directory.'/vendor/composer/installed.json', ['packages' => [['name' => 'vivace-project/html-min', 'version' => 'v1.0.0', 'version_normalized' => '1.0.0.0']]]);
 
         self::assertStringContainsString('vivace-project/html-min', $this->vivace(['dev:status']));
+    }
+
+    /**
+     * The templates of bundle:init are in the PHAR as they are, with their dot files and not compacted: the PHAR
+     * writes the same files as the checkout. The command stays out of "list".
+     */
+    public function testItWritesTheFilesOfABundleAsTheCheckoutDoes(): void
+    {
+        $this->vivace(['bundle:init', '--target='.$this->directory.'/phar', '--package=theme-bundle', '--description=Themes for the Vivace admin', '--year=2026']);
+        (new BundleInitializer())->initialize($this->directory.'/checkout', BundleSpec::create('theme-bundle', null, 'Themes for the Vivace admin', '2026'));
+
+        $written = self::files($this->directory.'/phar');
+        self::assertSame(self::files($this->directory.'/checkout'), $written);
+        self::assertArrayHasKey('.gitattributes', $written);
+        self::assertArrayHasKey('.github/workflows/ci.yml', $written);
+        self::assertStringNotContainsString('bundle:init', $this->vivace(['list', '--raw']));
+    }
+
+    /**
+     * @return array<string, string> path => content of every file below $directory, sorted by path
+     */
+    private static function files(string $directory): array
+    {
+        $files = [];
+        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+        /** @var \SplFileInfo $file */
+        foreach ($iterator as $file) {
+            $files[substr($file->getPathname(), \strlen($directory) + 1)] = (string) file_get_contents($file->getPathname());
+        }
+        ksort($files);
+
+        return $files;
     }
 
     /**
